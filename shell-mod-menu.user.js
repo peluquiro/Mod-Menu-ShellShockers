@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shell Mod Menu
 // @namespace    http://tampermonkey.net/
-// @version      3.0.0
+// @version      3.4.0
 // @description  Menú desplegable estilo Mega Hack (tecla H) con módulos en ventanas aparte. Módulos: Chick'n Winner (tier del premio según la wiki, historial y ajustes), UI suave (esquinas redondeadas, sombras y transiciones), Emojis en nombres (&#...) con revisión continua de la lista de jugadores, Contador de inventario (n/total), Sonidos (reemplazar sonidos del juego), Recolor de armas (paleta y colores predeterminados), Colores de nombres (plateado, dorado VIP y RGB propio con brillo) e Inventario de faltantes (el parche del juego va incluido; desactiva Skin Hacks). ES/EN.
 // @match        *://shellshock.io/*
 // @match        *://*.shellshock.io/*
@@ -34,8 +34,23 @@
         const state = W[KEY] || (W[KEY] = { transforms: [], installed: false });
         state.transforms.push((src) => {
             const re = /if\(this\.inventory\[(\w+)\]&&this\.inventory\[\1\]\.id===(\w+)\.id\)return!0;return!1/g;
-            const out = src.replace(re, 'if((window.__smmInv=this.inventory),this.inventory[$1]&&this.inventory[$1].id===$2.id)return!0;return!!window.__smmOwnAll');
+            let out = src.replace(re, 'if((window.__smmInv=this.inventory),this.inventory[$1]&&this.inventory[$1].id===$2.id)return!0;return!!window.__smmOwnAll');
             if (out !== src) W.__smmBridge.patched = true;
+            // además guarda cada escena 3D (Babylon) que cree el juego: el módulo de recolor las usa
+            let nScenes = 0;
+            out = out.replace(/new (\w+)\.Scene\(([^()]*)\)/g, (m, ns, a) => {
+                nScenes++;
+                return '(function(s){(window.__smmScenes=window.__smmScenes||[]).push(s);return s})(new ' + ns + '.Scene(' + a + '))';
+            });
+            // Babylon va dentro del bundle del juego (no hay BABYLON global): se captura el objeto que crea su lista de mallas
+            let nMesh = 0;
+            out = out.replace(/this\.meshes\s*=\s*(?:\[\]|new Array(?:\(\))?)/g, (m) => {
+                nMesh++;
+                return '(' + m + ',(window.__smmCand||(window.__smmCand=[])).push(this),this.meshes)';
+            });
+            W.__smmBridge.scenes = nScenes;
+            W.__smmBridge.meshHooks = nMesh;
+            console.log('[Shell Mod Menu] scene hooks:', nScenes);
             console.log(out !== src ? '[Shell Mod Menu] ownership patch applied' : '[Shell Mod Menu] ownership pattern not found (is Skin Hacks running too?)');
             return out;
         });
@@ -290,6 +305,10 @@
     const defaultSoft = () => ({ on: true, radius: 14, buttons: true, shadows: true, motion: true, scrollbars: true, own: true, fit: true, clip: true });
     const defaultRecolor = () => ({ on: true, target: 'auto', colors: {}, match: {}, adv: false });
     const defaultMiss = () => ({ on: true, hideOwned: true, autoExit: true });
+    const defaultEmote = () => ({
+        on: true, direct: false, menuKey: '|', secs: 3,
+        slots: [{ key: '1', emoji: '🤑' }, { key: '2', emoji: '💀' }, { key: '3', emoji: '👍' }, { key: '4', emoji: '🤡' }, { key: '5', emoji: '👀' }]
+    });
     const defaultNames = () => ({
         on: true, silver: true, gold: true, shine: true, me: true, adv: false, rgb: { r: 80, g: 200, b: 255 },
         rowSel: '.playerSlot',
@@ -302,7 +321,7 @@
         const s = { lang: 'en', corner: true, hideTier: true, saveEggs: true, histView: 'items', autoShow: true, maxHistory: 20, debug: false,
                     popupSelector: DEFAULT_POPUP_SELECTOR, tiers: {}, histOpen: true,
                     menu: { open: true, x: 20, y: 120, collapsed: {}, mods: { chw: false, soft: false, emoji: false, count: false, sound: false, recolor: false }, pos: {} },
-                    soft: defaultSoft(), emoji: defaultEmoji(), count: defaultCount(), sound: defaultSound(), recolor: defaultRecolor(), names: defaultNames(), miss: defaultMiss() };
+                    soft: defaultSoft(), emoji: defaultEmoji(), count: defaultCount(), sound: defaultSound(), recolor: defaultRecolor(), names: defaultNames(), miss: defaultMiss(), emote: defaultEmote() };
         for (let i = 1; i <= 7; i++) s.tiers[i] = true;
         try {
             let raw = localStorage.getItem(SETTINGS_KEY);
@@ -360,6 +379,16 @@
                     }
                     if (rc.match && typeof rc.match === 'object') {
                         Object.keys(rc.match).slice(0, 20).forEach((k) => { if (typeof rc.match[k] === 'string') s.recolor.match[k] = rc.match[k].slice(0, 80); });
+                    }
+                }
+                if (r.emote && typeof r.emote === 'object') {
+                    const re = r.emote;
+                    ['on', 'direct'].forEach((k) => { if (typeof re[k] === 'boolean') s.emote[k] = re[k]; });
+                    if (typeof re.menuKey === 'string' && re.menuKey.length >= 1 && re.menuKey.length <= 12) s.emote.menuKey = re.menuKey;
+                    if (typeof re.secs === 'number' && re.secs >= 1 && re.secs <= 10) s.emote.secs = Math.round(re.secs);
+                    if (Array.isArray(re.slots)) {
+                        s.emote.slots = re.slots.filter((x) => x && typeof x.key === 'string' && typeof x.emoji === 'string').slice(0, 9)
+                            .map((x) => ({ key: x.key.slice(0, 12), emoji: x.emoji.slice(0, 12) }));
                     }
                 }
                 if (r.miss && typeof r.miss === 'object') {
@@ -844,6 +873,7 @@
             settings.menu.mods.recolor = recolorWin.isOpen();
             settings.menu.mods.names = namesWin.isOpen();
             settings.menu.mods.miss = missWin.isOpen();
+            settings.menu.mods.emote = emoteWin.isOpen();
             saveSettings(); saveHistory();
             renderAll(); renderCorner();
             applyMenuPos(); setMenuDisplay(); renderMenu();
@@ -1118,7 +1148,7 @@
     }, 200);
 
     // ---------- Menú principal (estilo Mega Hack) ----------
-    const MENU_VERSION = '3.0.0';
+    const MENU_VERSION = '3.4.0';
     let menuEl = null, menuBody = null, menuTitleEl = null, menuHintEl = null, menuLangBox = null;
 
     const menuStyle = document.createElement('style');
@@ -1417,6 +1447,49 @@
         return api;
     }
 
+    // Botón "Diagnóstico": muestra un texto que se puede copiar y pegar para depurar
+    function diagBox(getText) {
+        const box = el('div', 'sw-box');
+        const btn = el('button', 'sw-btn', t('sndDiag'));
+        const ta = el('textarea', 'sw-input');
+        ta.rows = 8; ta.readOnly = true; ta.style.cssText = 'display:none;margin-top:6px;resize:vertical';
+        btn.onclick = () => {
+            let txt = '';
+            try { txt = getText(); } catch (e) { txt = 'error: ' + e; }
+            ta.value = txt; ta.style.display = 'block'; ta.focus(); ta.select();
+        };
+        box.appendChild(btn); box.appendChild(ta);
+        return box;
+    }
+    function softDiagText() {
+        const desc = (e, pseudo) => {
+            const cs = getComputedStyle(e, pseudo || null);
+            const cls = (typeof e.className === 'string' && e.className.trim()) ? '.' + e.className.trim().replace(/\s+/g, '.') : '';
+            return e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + cls + ' | radius:' + cs.borderRadius + ' | overflow:' + cs.overflow
+                + ' | border:' + cs.borderTopWidth + ' ' + cs.borderTopStyle + ' ' + cs.borderTopColor + ' | outline:' + cs.outlineWidth + ' ' + cs.outlineStyle
+                + ' | shadow:' + cs.boxShadow.slice(0, 90) + ' | bg:' + cs.backgroundColor + (cs.backgroundImage !== 'none' ? ' ' + cs.backgroundImage.slice(0, 70) : '')
+                + ' | clip:' + cs.clipPath;
+        };
+        const base = document.querySelector('#chickenNugget') || Array.from(document.querySelectorAll('.popup_window')).find(visibleEl);
+        if (!base) return '(abre primero la ventana que falla, por ejemplo Chick\'n Winner, y vuelve a pulsar)';
+        const out = ['--- ' + (base.id || base.className) + ' y sus padres ---'];
+        let e = base, i = 0;
+        while (e && e !== document.body && i++ < 6) { out.push(desc(e)); e = e.parentElement; }
+        out.push('--- hijos ---');
+        Array.from(base.children).forEach((c) => out.push(desc(c)));
+        const w = base.querySelector('#chickn-winner-wrapper');
+        if (w) Array.from(w.children).slice(0, 4).forEach((c) => out.push('  ' + desc(c)));
+        out.push('--- pseudo-elementos ---');
+        [base, base.parentElement].forEach((x) => {
+            if (!x) return;
+            ['::before', '::after'].forEach((ps) => {
+                const cs = getComputedStyle(x, ps);
+                if (cs.content && cs.content !== 'none') out.push((x.id || x.className) + ' ' + ps + ' content:' + cs.content + ' radius:' + cs.borderRadius + ' pos:' + cs.position);
+            });
+        });
+        return out.join('\n');
+    }
+
     // ---------- Módulo: UI suave ----------
     function softCss() {
         const o = settings.soft;
@@ -1441,7 +1514,11 @@
                 c += `
                 .popup_window > :first-child { border-top-left-radius:inherit !important; border-top-right-radius:inherit !important; }
                 .popup_window > :last-child { border-bottom-left-radius:inherit !important; border-bottom-right-radius:inherit !important; }
-                .popup_window::before, .popup_window::after { border-radius:inherit !important; }`;
+                .popup_window::before, .popup_window::after { border-radius:inherit !important; }
+                .box_dark > :first-child { border-top-left-radius:inherit !important; border-top-right-radius:inherit !important; }
+                .box_dark > :last-child { border-bottom-left-radius:inherit !important; border-bottom-right-radius:inherit !important; }
+                #chickenNugget { border-radius:${r}px !important; overflow:hidden !important; }
+                #chickenNugget > header, #chickenNugget > footer, #chickenNugget > section { max-width:100%; }`;
             }
             if (o.clip) {
                 c += `
@@ -1452,7 +1529,8 @@
             c += `
             .popup_window { box-shadow:0 12px 40px rgba(0,0,0,.45) !important; }
             .box_dark { box-shadow:0 4px 18px rgba(0,0,0,.28) !important; }
-            .grid-item { box-shadow:0 2px 8px rgba(0,0,0,.25) !important; }`;
+            .grid-item { box-shadow:0 2px 8px rgba(0,0,0,.25) !important; }
+            .popup_window .box_dark, #chickenNugget { box-shadow:none !important; }`;
         }
         if (o.buttons) {
             c += `
@@ -1538,6 +1616,8 @@
         body.appendChild(toggleRow(t('softOwn'), 'own'));
         body.appendChild(toggleRow(t('softFit'), 'fit'));
         body.appendChild(toggleRow(t('softClip'), 'clip'));
+
+        body.appendChild(diagBox(softDiagText));
 
         const foot = el('div', 'sw-foot');
         foot.appendChild(el('span', 'sw-hint', t('softHint')));
@@ -2504,7 +2584,7 @@
         recEditing: 'Editando',
         recFound: 'piezas detectadas',
         recNoParts: 'abre esa arma en el inventario o entra a partida con ella',
-        recNoBabylon: 'No se encontró el motor 3D del juego (BABYLON).',
+        recNoBabylon: 'No se encontró ninguna escena 3D del juego. Recarga la página con el script activo.',
         recPresets: 'Colores predeterminados',
         recCustom: 'Paleta personalizada',
         recMode: 'Estilo',
@@ -2526,7 +2606,7 @@
         recEditing: 'Editing',
         recFound: 'parts detected',
         recNoParts: 'open that weapon in the inventory or join a game with it',
-        recNoBabylon: 'The game’s 3D engine (BABYLON) was not found.',
+        recNoBabylon: 'No 3D scene of the game was found. Reload the page with the script active.',
         recPresets: 'Preset colors',
         recCustom: 'Custom palette',
         recMode: 'Style',
@@ -2591,11 +2671,28 @@
 
     function recScenes() {
         const B = W.BABYLON, out = [];
-        if (!B) return out;
-        const add = (s) => { if (s && s.meshes && out.indexOf(s) === -1) out.push(s); };
-        try { ((B.EngineStore && B.EngineStore.Instances) || (B.Engine && B.Engine.Instances) || []).forEach((e) => (e.scenes || []).forEach(add)); } catch (e) {}
-        try { add(B.Engine && B.Engine.LastCreatedScene); } catch (e) {}
-        try { add(B.EngineStore && B.EngineStore.LastCreatedScene); } catch (e) {}
+        const add = (s) => {
+            try { if (s && s.meshes && out.indexOf(s) === -1 && !(typeof s.isDisposed === 'function' && s.isDisposed())) out.push(s); } catch (e) {}
+        };
+        if (B) {
+            try { ((B.EngineStore && B.EngineStore.Instances) || (B.Engine && B.Engine.Instances) || []).forEach((e) => (e.scenes || []).forEach(add)); } catch (e) {}
+            try { add(B.Engine && B.Engine.LastCreatedScene); } catch (e) {}
+            try { add(B.EngineStore && B.EngineStore.LastCreatedScene); } catch (e) {}
+        }
+        (W.__smmScenes || []).forEach(add);   // escenas capturadas por el parche del juego
+        (W.__smmCand || []).forEach((c) => { try { if (c && typeof c.render === 'function' && typeof c.getEngine === 'function') add(c); } catch (e) {} });
+        // respaldo: cualquier objeto global que parezca una escena
+        const now = Date.now();
+        if (now - (REC.scanTs || 0) > 3000) {
+            REC.scanTs = now; REC.scanned = [];
+            try {
+                Object.keys(W).forEach((k) => {
+                    let v; try { v = W[k]; } catch (e) { return; }
+                    if (v && typeof v === 'object' && Array.isArray(v.meshes) && typeof v.render === 'function') REC.scanned.push(v);
+                });
+            } catch (e) {}
+        }
+        (REC.scanned || []).forEach(add);
         return out;
     }
 
@@ -2656,7 +2753,7 @@
             const o = settings.recolor;
             if (Date.now() - REC.cacheTs > 10000) { REC.cache = new WeakMap(); REC.cacheTs = Date.now(); }  // por si el juego renombra mallas
             const want = new Map(), counts = {};
-            if (W.BABYLON) {
+            {
                 recScenes().forEach((sc) => {
                     (sc.meshes || []).forEach((m) => {
                         const id = recWeaponOf(m);
@@ -2686,10 +2783,11 @@
         if (!s || !recolorWin.isOpen()) return;
         const id = recTarget();
         const w = REC_WEAPONS.find((x) => x.id === id);
-        if (!W.BABYLON) { s.textContent = t('recNoBabylon'); return; }
+        const nsc = recScenes();
+        if (!nsc.length) { s.textContent = t('recNoBabylon'); return; }
         const n = REC.counts[id] || 0;
         s.textContent = t('recEditing') + ': ' + w.name + (settings.recolor.target === 'auto' ? ' (' + t('recAutoTag') + ')' : '')
-            + ' · ' + n + ' ' + t('recFound') + (n ? '' : ' — ' + t('recNoParts'));
+            + ' · ' + n + ' ' + t('recFound') + ' (' + nsc.length + ' / ' + nsc.reduce((a, x) => a + (x.meshes ? x.meshes.length : 0), 0) + ')' + (n ? '' : ' — ' + t('recNoParts'));
     }
     setInterval(() => {
         const sel = recSelected();
@@ -2699,6 +2797,16 @@
         }
         recStatus();
     }, 400);
+
+    function recDiagText() {
+        const out = [], sc = recScenes();
+        out.push('BABYLON: ' + typeof W.BABYLON);
+        out.push('parche: ' + JSON.stringify(W.__smmBridge || null));
+        out.push('escenas capturadas: ' + ((W.__smmScenes || []).length) + ' · candidatas (this.meshes): ' + ((W.__smmCand || []).length) + ' · escenas válidas: ' + sc.length);
+        sc.forEach((s, i) => out.push('escena ' + i + ': ' + (s.meshes ? s.meshes.length : 0) + ' mallas · ' + (s.meshes || []).slice(0, 40).map((m) => m.name).join(', ')));
+        try { out.push('window: ' + Object.keys(W).filter((k) => /babylon|scene|engine|extern|vue/i.test(k)).slice(0, 30).join(', ')); } catch (e) {}
+        return out.join('\n');
+    }
 
     const recolorWin = createModuleWindow('recolor', 'modRecolor', (body) => {
         const o = settings.recolor;
@@ -2807,6 +2915,9 @@
                 ta.style.display = 'block';
             };
             btns.appendChild(list);
+            const diag = el('button', 'sw-btn', t('sndDiag'));
+            diag.onclick = () => { ta.value = recDiagText(); ta.style.display = 'block'; ta.focus(); ta.select(); };
+            btns.appendChild(diag);
             box.appendChild(btns);
             box.appendChild(ta);
             body.appendChild(box);
@@ -2912,6 +3023,24 @@
     const nmsQuery = (sel) => { try { return Array.from(document.querySelectorAll(sel)); } catch (e) { return []; } };
     const nmsRowOf = (n) => { try { return n.closest(settings.names.rowSel); } catch (e) { return null; } } ;
 
+    function nmsWrapper(n, create) {
+        for (const c of n.children) { if (c.classList.contains('smm-nm-t')) return c; }
+        if (!create) return null;
+        const texts = Array.from(n.childNodes).filter((x) => x.nodeType === 3 && x.nodeValue.trim() !== '');
+        if (!texts.length) return null;
+        const w = document.createElement('span');
+        w.className = 'smm-nm-t';
+        n.insertBefore(w, texts[0]);
+        texts.forEach((x) => w.appendChild(x));
+        return w;
+    }
+    function nmsUnwrap(n) {
+        const w = nmsWrapper(n, false);
+        if (!w) return;
+        while (w.firstChild) n.insertBefore(w.firstChild, w);
+        w.remove();
+    }
+
     function nmsSweep() {
         const o = settings.names;
         nmsApplyVars();
@@ -2919,10 +3048,12 @@
         let nNames = 0, nVip = 0, nMe = 0;
         nmsQuery(o.nameSel).forEach((n) => {
             if (n.closest('#smm, .smm-win, #cwt-win, #cwt-corner')) return;
+            if (n.classList.contains('smm-nm')) NMS_CLASSES.forEach((c) => n.classList.remove(c));   // restos de versiones anteriores
             nNames++;
             const row = nmsRowOf(n) || (n.parentElement && n.parentElement.parentElement) || n.parentElement;
+            // VIP = hay una insignia visible en la fila (los elementos ocultos no cuentan)
             let vip = false;
-            try { vip = !!(row && (row.matches(o.vipSel) || row.querySelector(o.vipSel))); } catch (e) {}
+            try { vip = !!row && (row.matches(o.vipSel) || Array.from(row.querySelectorAll(o.vipSel)).some((e) => !n.contains(e) && visibleEl(e))); } catch (e) {}
             let me = false;
             try { me = !!n.closest(o.meSel); } catch (e) {}
             if (!me && myName) me = decodeEntities((n.textContent || '').trim()) === myName;
@@ -2936,15 +3067,17 @@
                 else cls = o.silver ? 'smm-nm smm-nm-silver' : '';
                 if (cls && o.shine) cls += ' smm-shine';
             }
-            const ok = n.__smmNm === cls && (cls ? n.classList.contains('smm-nm') : !n.classList.contains('smm-nm'));
-            if (ok) return;
-            NMS_CLASSES.forEach((c) => n.classList.remove(c));
-            if (cls) cls.split(' ').forEach((c) => n.classList.add(c));
-            n.__smmNm = cls;
+            if (!cls) { nmsUnwrap(n); return; }
+            const w = nmsWrapper(n, true);
+            if (!w) return;
+            if (w.__smmNm === cls && w.classList.contains('smm-nm')) return;
+            NMS_CLASSES.forEach((c) => w.classList.remove(c));
+            cls.split(' ').forEach((c) => w.classList.add(c));
+            w.__smmNm = cls;
         });
         NMS.stats = { names: nNames, vip: nVip, me: nMe };
     }
-    setInterval(() => { try { nmsSweep(); } catch (e) { log('nombres', e); } }, 400);
+    setInterval(() => { try { nmsSweep(); } catch (e) { log('nombres', e); } }, 250);
 
     let nmsStatEl = null;
     setInterval(() => {
@@ -3034,9 +3167,9 @@
             const ta = el('textarea', 'sw-input');
             ta.rows = 7; ta.readOnly = true; ta.style.cssText = 'display:none;font:10px Consolas,monospace;margin-top:6px;resize:vertical';
             dump.onclick = () => {
-                const n = nmsQuery(o.nameSel)[0];
-                const row = n ? (nmsRowOf(n) || (n.parentElement && n.parentElement.parentElement) || n) : null;
-                ta.value = row ? row.outerHTML.slice(0, 2000) : '(0)';
+                const rows = nmsQuery(o.nameSel).map((n) => nmsRowOf(n) || (n.parentElement && n.parentElement.parentElement) || n);
+                const pick = [rows[0], rows[1], rows[rows.length - 1]].filter((r, i, a) => r && a.indexOf(r) === i);
+                ta.value = pick.length ? pick.map((r) => r.outerHTML.slice(0, 1500)).join('\n\n--- fila ---\n') : '(0)';
                 ta.style.display = 'block';
             };
             btns.appendChild(reset); btns.appendChild(dump);
@@ -3152,28 +3285,17 @@
         return MM.names.set;
     }
 
-    // --- Equipamiento actual (hatId, stampId, primaryId[], secondaryId[], grenadeId, meleeId) ---
+    // --- Equipamiento actual: el propio juego lo genera con extern.account.generateLoadoutObject() ---
+    function mmAcc() { try { return W.extern && W.extern.account; } catch (e) { return null; } }
     function mmLoadout() {
-        const ok = (o) => o && typeof o === 'object' && ('hatId' in o) && ('primaryId' in o);
-        if (ok(MM.loadout)) return MM.loadout;
-        MM.loadout = null;
-        const seen = new Set();
-        const look = (o, d, max) => {
-            if (!o || typeof o !== 'object' || seen.has(o) || d > max) return null;
-            seen.add(o);
-            if (ok(o)) return o;
-            let keys = [];
-            try { keys = Object.keys(o).slice(0, 80); } catch (e) {}
-            for (const k of keys) {
-                let v; try { v = o[k]; } catch (e) { continue; }
-                const r = look(v, d + 1, max);
-                if (r) return r;
+        const a = mmAcc();
+        try {
+            if (a && typeof a.generateLoadoutObject === 'function') {
+                const o = a.generateLoadoutObject();
+                if (o && typeof o === 'object' && (('hatId' in o) || ('primaryId' in o))) return o;
             }
-            return null;
-        };
-        const ex = W.extern;
-        MM.loadout = look(ex && ex.account, 0, 3) || look(ex, 0, 2) || null;
-        return MM.loadout;
+        } catch (e) { log('equipamiento', e); }
+        return null;
     }
     function mmSnapshot() {
         const L = mmLoadout();
@@ -3196,26 +3318,55 @@
         });
         return best === null ? cur : best;
     }
-    // Quita del equipamiento todo lo que no tienes: vuelve a lo que llevabas antes o a la skin base
-    function mmRestore() {
-        const L = mmLoadout(), owned = mmOwned();
-        if (!L || !owned) return -1;
-        const snap = MM.snap || {};
+    // Qué hay equipado que no tienes y por qué se cambia (lo de antes, o la skin base)
+    function mmPlan(L, owned) {
+        const snap = MM.snap || {}, plan = [];
         const bad = (id) => typeof id === 'number' && id > 0 && !owned.has(id);
         const fix = (kind, cur, old) => ((typeof old === 'number' && !bad(old)) ? old : mmDefault(kind, cur, owned));
-        let n = 0;
         ['hatId', 'stampId', 'grenadeId', 'meleeId'].forEach((k) => {
-            if (bad(L[k])) { const nv = fix(k, L[k], snap[k]); if (nv !== L[k]) { L[k] = nv; n++; } }
+            if (bad(L[k])) plan.push({ kind: k, idx: -1, cur: L[k], to: fix(k, L[k], snap[k]) });
         });
         ['primaryId', 'secondaryId'].forEach((k) => {
             if (!Array.isArray(L[k])) return;
-            L[k].forEach((v, i) => {
-                if (!bad(v)) return;
-                const nv = fix(k, v, snap[k] && snap[k][i]);
-                if (nv !== v) { L[k][i] = nv; n++; }
-            });
+            L[k].forEach((v, i) => { if (bad(v)) plan.push({ kind: k, idx: i, cur: v, to: fix(k, v, snap[k] && snap[k][i]) }); });
         });
-        return n;
+        return plan;
+    }
+    // Corrige el equipamiento con las funciones del propio juego (applyLoadoutObject). Devuelve cuántos items cambió, o -1 si no hay datos
+    function mmRestore() {
+        const a = mmAcc(), L = mmLoadout(), owned = mmOwned();
+        if (!a || !L || !owned) return -1;
+        const plan = mmPlan(L, owned).filter((p) => p.to !== p.cur);
+        if (!plan.length) return 0;
+        plan.forEach((p) => { if (p.idx >= 0) L[p.kind][p.idx] = p.to; else L[p.kind] = p.to; });
+        try { if (typeof a.applyLoadoutObject === 'function') a.applyLoadoutObject(L); } catch (e) { log('applyLoadoutObject', e); }
+        // si algo sigue sin ser tuyo, se pone directamente en la cuenta
+        const L2 = mmLoadout();
+        if (L2 && mmPlan(L2, owned).length) {
+            const direct = { hatId: 'hatItem', stampId: 'stampItem', grenadeId: 'grenadeItem', meleeId: 'meleeItem' };
+            plan.forEach((p) => { if (direct[p.kind]) { try { a[direct[p.kind]] = (p.to == null ? null : mmItem(p.to)); } catch (e) {} } });
+        }
+        return plan.length;
+    }
+
+    const mmSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const MM_TAB = { hatId: 'hat', stampId: 'stamp', grenadeId: 'grenade', meleeId: 'melee', primaryId: 'primary', secondaryId: 'secondary' };
+    // Clic en un item por la propia interfaz del juego (así se actualiza la selección y la vista previa)
+    async function mmClickItem(kind, id) {
+        const panel = document.querySelector('#equip_panel_right');
+        const it = mmItem(id);
+        const nm = it && (it.name || it.item_name || it.itemName || it.title);
+        const tab = panel && panel.querySelector('.ico_itemtype.type-selector-' + MM_TAB[kind] + ':not(.smm-miss-btn)');
+        if (!tab || !nm) return false;
+        tab.click();
+        await mmSleep(170);
+        const key = norm(nm);
+        for (const h of panel.querySelectorAll('#equip_grid .tool-tip h4')) {
+            if (norm(h.textContent) !== key) continue;
+            const g = h.closest('.grid-item') || (h.closest('.tool-tip') && h.closest('.tool-tip').parentElement);
+            if (g) { g.click(); await mmSleep(120); return true; }
+        }
+        return false;
     }
 
     // Fuerza al juego a redibujar la lista (cambia de pestaña y vuelve)
@@ -3230,6 +3381,19 @@
         setTimeout(() => cur.click(), 40);
     }
 
+    // Redibuja la lista del inventario (otra pestaña y vuelta) para que ya no muestre lo desbloqueado
+    async function mmRefreshNow(startTab) {
+        const panel = document.querySelector('#equip_panel_right');
+        if (!panel) return;
+        const icons = Array.from(panel.querySelectorAll('.ico_itemtype:not(.smm-miss-btn)'));
+        const cur = (startTab && startTab.isConnected) ? startTab : (icons.find((x) => x.classList.contains('selected')) || icons[0]);
+        const other = icons.find((x) => x !== cur);
+        if (!cur || !other) return;
+        other.click(); await mmSleep(90);
+        cur.click(); await mmSleep(90);
+        document.querySelectorAll('.smm-miss-hide').forEach((e) => e.classList.remove('smm-miss-hide'));
+    }
+
     function mmEnter() {
         if (MM.on) return;
         if (!W.__smmBridge || !W.__smmBridge.patched) { mmToast(t('mmTBridge')); return; }
@@ -3241,19 +3405,24 @@
         mmRefresh();
         mmButtonState();
     }
-    function mmExit(silent) {
-        if (!MM.on) return;
+    async function mmExit(silent) {
+        if (!MM.on || MM.exiting) return;
+        MM.exiting = true;
+        const panel = document.querySelector('#equip_panel_right');
+        document.querySelectorAll('.smm-miss-hide').forEach((e) => e.classList.remove('smm-miss-hide'));
+        const startTab = panel && panel.querySelector('.ico_itemtype.selected:not(.smm-miss-btn)');
+        const L = mmLoadout(), owned = mmOwned();
+        const nBad = (L && owned) ? mmPlan(L, owned).length : -1;
         MM.on = false;
         W.__smmOwnAll = false;
-        const n = mmRestore();
-        document.querySelectorAll('.smm-miss-hide').forEach((e) => e.classList.remove('smm-miss-hide'));
-        const panel = document.querySelector('#equip_panel_right');
+        mmRestore();
         if (panel) panel.classList.remove('smm-miss-mode');
         MM.snap = null;
+        MM.exiting = false;
         mmButtonState();
-        mmRefresh();
-        if (!silent) mmToast(n < 0 ? t('mmTNoLoadout') : t('mmTLeft')(n));
-        else if (n > 0) mmToast(t('mmTLeft')(n));
+        await mmRefreshNow(startTab);
+        if (nBad < 0) { if (!silent) mmToast(t('mmTNoLoadout')); return; }
+        if (!silent || nBad) mmToast(t('mmTLeft')(nBad));
     }
     window.addEventListener('beforeunload', () => { if (MM.on) { W.__smmOwnAll = false; mmRestore(); } });
 
@@ -3262,7 +3431,7 @@
         if (b) b.classList.toggle('on', MM.on);
     }
 
-    // Botón al final de los iconos de tipo de item
+    // Botón a la izquierda de los iconos de tipo de item, en posición absoluta: los demás iconos no se mueven
     function mmEnsureButton() {
         const existing = document.getElementById('smm-miss-btn');
         if (!settings.miss.on) { if (existing) existing.remove(); return; }
@@ -3270,21 +3439,33 @@
         if (!panel) return;
         const icons = panel.querySelectorAll('.ico_itemtype:not(.smm-miss-btn)');
         if (!icons.length) return;
-        const last = icons[icons.length - 1];
-        if (existing && existing.previousElementSibling === last) { existing.title = t('mmBtnTitle'); return; }
-        if (existing) existing.remove();
-        const b = last.cloneNode(false);          // sin hijos ni eventos del juego: solo el aspecto
-        b.removeAttribute('id');
-        b.className = 'ico_itemtype smm-miss-btn' + (MM.on ? ' on' : '');
-        b.id = 'smm-miss-btn';
+        const first = icons[0], parent = first.parentElement;
+        let b = existing;
+        if (!b || b.parentElement !== parent) {
+            if (b) b.remove();
+            b = first.cloneNode(false);            // sin hijos ni eventos del juego: solo el aspecto
+            b.removeAttribute('id');
+            b.className = 'ico_itemtype smm-miss-btn' + (MM.on ? ' on' : '');
+            b.id = 'smm-miss-btn';
+            b.onclick = (e) => { e.stopPropagation(); if (MM.on) mmExit(false); else mmEnter(); };
+            parent.appendChild(b);                 // al final del DOM + absolute = no empuja a nadie
+        }
         b.title = t('mmBtnTitle');
-        b.onclick = (e) => { e.stopPropagation(); if (MM.on) mmExit(false); else mmEnter(); };
-        last.parentElement.insertBefore(b, last.nextSibling);
+        const cs = getComputedStyle(parent);
+        if (cs.position === 'static') parent.style.position = 'relative';
+        if (cs.overflow !== 'visible') parent.style.overflow = 'visible';
+        const pr = parent.getBoundingClientRect(), fr = first.getBoundingClientRect();
+        b.style.position = 'absolute';
+        b.style.margin = '0';
+        b.style.width = fr.width + 'px';
+        b.style.height = fr.height + 'px';
+        b.style.left = (fr.left - pr.left - parent.clientLeft - fr.width - 8) + 'px';
+        b.style.top = (fr.top - pr.top - parent.clientTop) + 'px';
     }
 
     function mmSweep() {
         mmEnsureButton();
-        if (!MM.on) return;
+        if (!MM.on || MM.exiting) return;
         const panel = document.querySelector('#equip_panel_right');
         if (!panel || !visibleEl(panel)) {
             if (++MM.hid >= 2 && settings.miss.autoExit) mmExit(true);
@@ -3300,6 +3481,39 @@
         });
     }
     setInterval(() => { try { mmSweep(); } catch (e) { log('faltantes', e); } }, 300);
+
+    function mmDiagText() {
+        const out = [], ids = mmOwned(), L = mmLoadout();
+        out.push('parche: ' + JSON.stringify(W.__smmBridge || null) + ' · modo: ' + (MM.on ? 'activo' : 'apagado'));
+        out.push('inventario real: ' + (ids ? ids.size + ' · ' + Array.from(ids).slice(0, 8).join(',') : 'no capturado'));
+        out.push('equipamiento (generateLoadoutObject): ' + (L ? JSON.stringify(L).slice(0, 500) : 'NO ENCONTRADO'));
+        try { const a0 = mmAcc(); if (a0 && typeof a0.getEquippedItems === 'function') out.push('getEquippedItems: ' + JSON.stringify(a0.getEquippedItems()).slice(0, 300)); } catch (e) { out.push('getEquippedItems: error ' + e); }
+        try {
+            const a = W.extern && W.extern.account;
+            out.push('extern.account claves: ' + (a ? Object.keys(a).slice(0, 60).join(', ') : '(no existe)'));
+            if (a) {
+                const fn = [];
+                let o = a, d = 0;
+                while (o && d++ < 3) {
+                    Object.getOwnPropertyNames(o).forEach((k) => { try { if (typeof a[k] === 'function' && /loadout|equip|item|save|sync/i.test(k)) fn.push(k); } catch (e) {} });
+                    o = Object.getPrototypeOf(o);
+                }
+                out.push('extern.account funciones: ' + Array.from(new Set(fn)).slice(0, 40).join(', '));
+            }
+        } catch (e) {}
+        try { const id = ids && Array.from(ids)[0]; const it = id && mmItem(id); out.push('item de ejemplo: ' + (it ? JSON.stringify(it).slice(0, 400) : '(ninguno)')); } catch (e) {}
+        const panel = document.querySelector('#equip_panel_right');
+        if (panel) {
+            const sel = Array.from(panel.querySelectorAll('#equip_grid [class*="select" i], #equip_grid [class*="equip" i], #equip_grid [class*="active" i]')).slice(0, 3);
+            out.push('seleccionados en la lista: ' + sel.length);
+            sel.forEach((e) => out.push(e.outerHTML.slice(0, 500)));
+            const g = panel.querySelector('#equip_grid .grid-item');
+            out.push('primer item de la lista: ' + (g ? g.outerHTML.slice(0, 500) : '(ninguno)'));
+            const tab = panel.querySelector('.ico_itemtype:not(.smm-miss-btn)');
+            out.push('primer icono: ' + (tab ? tab.outerHTML.slice(0, 300) + ' | padre: ' + tab.parentElement.className : '(ninguno)'));
+        }
+        return out.join('\n');
+    }
 
     function mmDiagUpdate() {
         if (!MM.diagEl || !missWin.isOpen()) return;
@@ -3339,6 +3553,7 @@
         box.appendChild(btns);
         body.appendChild(box);
 
+        body.appendChild(diagBox(mmDiagText));
         body.appendChild(el('div', 'sw-note', t('mmNote')));
     });
 
@@ -3350,7 +3565,276 @@
         toggle: () => missWin.toggle()
     });
 
-    function renderModules() { softWin.render(); emojiWin.render(); countWin.render(); soundWin.render(); recolorWin.render(); namesWin.render(); missWin.render(); }
+    // ---------- Módulo: Emotes rápidos ----------
+    // Tecla "|" (configurable) abre un menú pequeño; pulsa la tecla de un emote y aparece junto a tu nombre en la
+    // lista de jugadores durante unos segundos. Solo lo ves tú (es visual, no se envía a nadie).
+    Object.assign(I18N.es, {
+        modEmote: 'Emotes rápidos',
+        emOn: 'Activar emotes rápidos',
+        emDirect: 'Pulsar la tecla del emote directamente (sin abrir el menú)',
+        emMenuKey: 'Tecla del menú',
+        emPress: 'pulsa una tecla…',
+        emSecs: 'Duración',
+        emSlots: 'Emotes (tecla → emoji)',
+        emAdd: '＋ Añadir emote',
+        emNoH: 'La tecla H está reservada para el menú del script.',
+        emMenuTitle: 'Emotes',
+        emNote: 'Se muestra junto a tu nombre en la lista de jugadores y solo lo ves tú: los demás jugadores no lo ven. Con el menú abierto, las teclas no llegan al juego. En modo directo elige teclas que el juego no use (los números cambian de arma).'
+    });
+    Object.assign(I18N.en, {
+        modEmote: 'Quick emotes',
+        emOn: 'Enable quick emotes',
+        emDirect: 'Press the emote key directly (without opening the menu)',
+        emMenuKey: 'Menu key',
+        emPress: 'press a key…',
+        emSecs: 'Duration',
+        emSlots: 'Emotes (key → emoji)',
+        emAdd: '＋ Add emote',
+        emNoH: 'The H key is reserved for the script menu.',
+        emMenuTitle: 'Emotes',
+        emNote: 'It shows next to your name in the player list and only you can see it: other players can’t. While the menu is open, keys don’t reach the game. In direct mode pick keys the game doesn’t use (numbers switch weapons).'
+    });
+
+    const EM = { menuOpen: false, panel: null, closeT: 0, capture: null, msg: '', sel: 0, badge: null, float: null, cur: null };
+
+    const emStyle = document.createElement('style');
+    emStyle.textContent = `
+        #smm-emote-menu {
+            position:fixed; left:50%; bottom:110px; transform:translateX(-50%); z-index:2147483646; display:none; gap:6px;
+            align-items:stretch; padding:8px 10px; background:rgba(27,27,27,.94); color:#fff; border:1px solid #333;
+            border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.5); font:600 12px 'Segoe UI',Arial,sans-serif; user-select:none;
+        }
+        #smm-emote-menu .em-title { align-self:center; color:#888; font-size:10px; letter-spacing:.8px; text-transform:uppercase; margin-right:4px; }
+        #smm-emote-menu .em-slot {
+            display:flex; flex-direction:column; align-items:center; min-width:44px; padding:4px 8px; border-radius:8px;
+            background:#222; cursor:pointer;
+        }
+        #smm-emote-menu .em-slot:hover { background:#2d2d2d; }
+        #smm-emote-menu .em-slot b { font-size:10px; color:#4a9eff; text-transform:uppercase; }
+        #smm-emote-menu .em-slot span { font-size:24px; line-height:1.25; }
+        .smm-emote-badge {
+            display:inline-block; margin-left:6px; font-size:1.3em; line-height:1; vertical-align:middle;
+            animation:smm-em-pop .25s ease-out; -webkit-text-fill-color:initial; color:initial; text-shadow:none;
+        }
+        @keyframes smm-em-pop { from { transform:scale(.3); opacity:0; } to { transform:scale(1); opacity:1; } }
+        #smm-emote-float {
+            position:fixed; left:50%; bottom:150px; transform:translateX(-50%); z-index:2147483646; display:none;
+            font-size:46px; line-height:1; pointer-events:none; filter:drop-shadow(0 2px 4px rgba(0,0,0,.6)); animation:smm-em-pop .25s ease-out;
+        }
+    `;
+    (document.head || document.documentElement).appendChild(emStyle);
+
+    const emNorm = (k) => (typeof k === 'string' && k.length === 1 ? k.toLowerCase() : k);
+    const emLabel = (k) => (!k ? '–' : (k.length === 1 ? k.toUpperCase() : (k === ' ' ? 'Space' : k)));
+
+    function emEnsurePanel() {
+        if (EM.panel || !document.body) return;
+        EM.panel = el('div');
+        EM.panel.id = 'smm-emote-menu';
+        document.body.appendChild(EM.panel);
+        EM.float = el('div');
+        EM.float.id = 'smm-emote-float';
+        document.body.appendChild(EM.float);
+    }
+    function emRenderPanel() {
+        emEnsurePanel();
+        if (!EM.panel) return;
+        EM.panel.innerHTML = '';
+        EM.panel.appendChild(el('div', 'em-title', t('emMenuTitle')));
+        settings.emote.slots.forEach((s) => {
+            if (!s.emoji) return;
+            const d = el('div', 'em-slot');
+            d.appendChild(el('b', '', emLabel(s.key)));
+            d.appendChild(el('span', '', s.emoji));
+            d.onclick = () => emFire(s);
+            EM.panel.appendChild(d);
+        });
+    }
+    function emSetMenu(v) {
+        emEnsurePanel();
+        if (!EM.panel) return;
+        EM.menuOpen = v;
+        clearTimeout(EM.closeT);
+        if (v) { emRenderPanel(); EM.panel.style.display = 'flex'; EM.closeT = setTimeout(() => emSetMenu(false), 8000); }
+        else EM.panel.style.display = 'none';
+    }
+
+    // Mi nombre en la lista de jugadores (por el selector de «mi fila» o porque coincide con el campo de nombre)
+    function emMyNameEl() {
+        const o = settings.names, myName = nmsOwnName();
+        for (const n of nmsQuery(o.nameSel)) {
+            if (n.closest('#smm, .smm-win, #cwt-win, #cwt-corner')) continue;
+            let me = false;
+            try { me = !!n.closest(o.meSel); } catch (e) {}
+            if (!me && myName) me = decodeEntities((n.textContent || '').trim()) === myName;
+            if (me) return n;
+        }
+        return null;
+    }
+    function emClear() {
+        EM.cur = null;
+        if (EM.badge) { EM.badge.remove(); EM.badge = null; }
+        if (EM.float) EM.float.style.display = 'none';
+    }
+    function emFire(slot) {
+        emSetMenu(false);
+        if (!slot || !slot.emoji) return;
+        emClear();
+        EM.cur = { emoji: slot.emoji, until: Date.now() + settings.emote.secs * 1000 };
+        emKeep();
+    }
+    // Mantiene el emote junto al nombre (la lista del juego se redibuja a menudo) hasta que se cumpla el tiempo
+    function emKeep() {
+        if (!EM.cur) return;
+        if (Date.now() > EM.cur.until) { emClear(); return; }
+        const n = emMyNameEl();
+        if (n && n.parentElement) {
+            if (EM.float) EM.float.style.display = 'none';
+            if (!EM.badge || !EM.badge.isConnected || EM.badge.previousSibling !== n) {
+                if (EM.badge) EM.badge.remove();
+                EM.badge = el('span', 'smm-emote-badge', EM.cur.emoji);
+                n.parentElement.insertBefore(EM.badge, n.nextSibling);
+            }
+        } else {
+            if (EM.badge) { EM.badge.remove(); EM.badge = null; }
+            emEnsurePanel();
+            if (EM.float) { EM.float.textContent = EM.cur.emoji; EM.float.style.display = 'block'; }   // plan B: burbuja en pantalla
+        }
+    }
+    setInterval(() => { try { emKeep(); } catch (e) { log('emote', e); } }, 250);
+
+    document.addEventListener('keydown', (e) => {
+        const o = settings.emote;
+        // Modo "asignar tecla" desde la ventana del módulo
+        if (EM.capture) {
+            e.preventDefault(); e.stopImmediatePropagation();
+            const k = e.key;
+            if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].indexOf(k) !== -1) return;
+            const cap = EM.capture;
+            EM.capture = null; EM.msg = '';
+            if (k !== 'Escape') {
+                if (emNorm(k) === 'h') EM.msg = t('emNoH');
+                else if (cap.type === 'menu') o.menuKey = emNorm(k);
+                else if (o.slots[cap.i]) o.slots[cap.i].key = emNorm(k);
+                saveSettings();
+            }
+            emoteWin.render();
+            return;
+        }
+        if (!o.on || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+        const tg = e.target;
+        if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.isContentEditable)) return;
+        const k = emNorm(e.key);
+        const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+        if (k === emNorm(o.menuKey)) { stop(); emSetMenu(!EM.menuOpen); return; }
+        if (EM.menuOpen) {
+            if (k === 'Escape') { stop(); emSetMenu(false); return; }
+            const s = o.slots.find((x) => x.key && emNorm(x.key) === k);
+            if (s) { stop(); emFire(s); }
+            return;
+        }
+        if (o.direct) {
+            const s = o.slots.find((x) => x.key && emNorm(x.key) === k);
+            if (s) { stop(); emFire(s); }
+        }
+    }, true);
+
+    const emoteWin = createModuleWindow('emote', 'modEmote', (body) => {
+        const o = settings.emote;
+        const toggleRow = (label, key) => {
+            const row = el('div', 'sw-row');
+            row.appendChild(el('span', '', label));
+            row.appendChild(el('div', 'sw-check' + (o[key] ? ' on' : '')));
+            row.onclick = () => { o[key] = !o[key]; saveSettings(); emoteWin.render(); };
+            return row;
+        };
+        body.appendChild(toggleRow(t('emOn'), 'on'));
+        body.appendChild(toggleRow(t('emDirect'), 'direct'));
+
+        // Tecla del menú
+        const mRow = el('div', 'sw-row static');
+        mRow.appendChild(el('span', '', t('emMenuKey')));
+        const mBtn = el('button', 'sw-btn', (EM.capture && EM.capture.type === 'menu') ? t('emPress') : emLabel(o.menuKey));
+        mBtn.onclick = () => { EM.capture = { type: 'menu' }; EM.msg = ''; emoteWin.render(); };
+        mRow.appendChild(mBtn);
+        body.appendChild(mRow);
+
+        // Duración
+        const range = el('div', 'sw-range');
+        const head = el('div', 'sw-range-head');
+        head.appendChild(el('span', '', t('emSecs')));
+        const val = el('b', '', o.secs + ' s');
+        head.appendChild(val);
+        const input = el('input');
+        input.type = 'range'; input.min = '1'; input.max = '8'; input.step = '1';
+        input.value = String(o.secs);
+        input.oninput = () => { o.secs = parseInt(input.value, 10); val.textContent = o.secs + ' s'; };
+        input.onchange = () => saveSettings();
+        range.appendChild(head); range.appendChild(input);
+        body.appendChild(range);
+
+        // Emotes: tecla → emoji
+        body.appendChild(el('div', 'sw-sec', t('emSlots')));
+        const inputs = [];
+        o.slots.forEach((s, i) => {
+            const row = el('div', 'sw-row static');
+            const kb = el('button', 'sw-btn', (EM.capture && EM.capture.type === 'slot' && EM.capture.i === i) ? t('emPress') : emLabel(s.key));
+            kb.style.minWidth = '64px';
+            kb.onclick = () => { EM.capture = { type: 'slot', i }; EM.msg = ''; emoteWin.render(); };
+            const em = el('input', 'sw-input');
+            em.type = 'text'; em.spellcheck = false; em.value = s.emoji;
+            em.style.cssText = 'width:80px;text-align:center;font-size:18px';
+            em.onfocus = () => { EM.sel = i; };
+            em.oninput = () => { s.emoji = Array.from(em.value).slice(0, 4).join(''); saveSettings(); if (EM.menuOpen) emRenderPanel(); };
+            inputs.push(em);
+            const x = el('button', 'sw-x2', '✕');
+            x.onclick = () => { o.slots.splice(i, 1); saveSettings(); emoteWin.render(); };
+            row.appendChild(kb); row.appendChild(em); row.appendChild(x);
+            body.appendChild(row);
+        });
+
+        const addRow = el('div', 'sw-row static');
+        const add = el('button', 'sw-btn', t('emAdd'));
+        add.onclick = () => {
+            if (o.slots.length >= 9) return;
+            const free = '123456789'.split('').find((d) => !o.slots.some((x) => x.key === d)) || '';
+            o.slots.push({ key: free, emoji: '🙂' });
+            saveSettings(); emoteWin.render();
+        };
+        addRow.appendChild(add);
+        body.appendChild(addRow);
+
+        // Emojis rápidos: se aplican al emote cuya casilla esté seleccionada
+        const box = el('div', 'sw-box');
+        const grid = el('div', 'sw-emos');
+        grid.style.marginTop = '0';
+        QUICK_EMOJIS.forEach((q) => {
+            const b = el('button', 'sw-emo', q);
+            b.onclick = () => {
+                const i = Math.min(EM.sel, o.slots.length - 1);
+                if (i < 0) return;
+                o.slots[i].emoji = q;
+                if (inputs[i]) inputs[i].value = q;
+                saveSettings(); if (EM.menuOpen) emRenderPanel();
+            };
+            grid.appendChild(b);
+        });
+        box.appendChild(grid);
+        body.appendChild(box);
+
+        if (EM.msg) body.appendChild(el('div', 'sw-err', EM.msg));
+        body.appendChild(el('div', 'sw-note', t('emNote')));
+    });
+
+    registerModule({
+        id: 'emote',
+        category: { id: 'ui', label: () => t('catUi') },
+        name: () => t('modEmote'),
+        isOpen: () => emoteWin.isOpen(),
+        toggle: () => emoteWin.toggle()
+    });
+
+    function renderModules() { softWin.render(); emojiWin.render(); countWin.render(); soundWin.render(); recolorWin.render(); namesWin.render(); missWin.render(); emoteWin.render(); }
 
     // ---------- Inicio ----------
     const init = setInterval(() => {
@@ -3366,6 +3850,7 @@
         recolorWin.sync();
         namesWin.sync();
         missWin.sync();
+        emoteWin.sync();
         startEmoji();
         startSound();
         setVisible(!!settings.menu.mods.chw);   // la ventana de Chick'n Winner vuelve como la dejaste
