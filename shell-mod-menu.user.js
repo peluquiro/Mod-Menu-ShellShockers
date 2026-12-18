@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shell Mod Menu
 // @namespace    http://tampermonkey.net/
-// @version      3.20.0
+// @version      3.20.1
 // @description  Menú desplegable estilo Mega Hack (tecla H) con módulos en ventanas aparte. Módulos: Chick'n Winner (tier del premio según la wiki, historial y ajustes), UI suave (esquinas redondeadas, sombras y transiciones), Emojis en nombres (&#...) con revisión continua de la lista de jugadores, Contador de inventario (n/total), Sonidos (reemplazar sonidos del juego), Recolor de armas (color por color), Cambiar modelo de arma (.glb), Presets guardados y copia de seguridad, Colores de nombres (plateado, dorado VIP y RGB propio con brillo) e Inventario de faltantes (el parche del juego va incluido; desactiva Skin Hacks). Cambiar estampa: tu propia imagen en una estampa (solo visual). Info del objeto: botón «?» en cada casilla del inventario con datos de la wiki. Combinar sombreros: fusiona dos sombreros en uno (solo visual). ES/EN.
 // @match        *://*.shellshock.io/*
 // @match        *://*.geometry.monster/*
@@ -1247,25 +1247,30 @@ if (cs.content && cs.content !== 'none') out.push((x.id || x.className) + ' ' + 
 });});return out.join('\n');}
 function softCss() {const o = settings.soft;if (!o.on) return '';const r = o.radius;const R = (k) => Math.round(r * k);let c = '';if (r > 0) {
 c += ` .roundme_sm { border-radius:${R(0.55)}px !important; } .roundme_md { border-radius:${r}px !important; } .roundme_lg { border-radius:${R(1.4)}px !important; } .popup_window { border-radius:${R(1.2)}px !important; } .box_dark { border-radius:${r}px !important; } .ss_button { border-radius:${R(0.8)}px !important; } .grid-item { border-radius:${R(0.9)}px !important; } .popup_window input:not([type=checkbox]):not([type=radio]), .popup_window select, .popup_window textarea { border-radius:${R(0.6)}px !important; }`;
-c += ` html body .media-tab-container.media-tab-container { border-radius:${R(0.9)}px ${R(0.9)}px 0 0 !important; } html body .play-panel-panels.play-panel-panels { border-radius:${r}px !important; } .option-box { border-radius:${R(0.7)}px !important; }`;
+c += ` html body .play-panel-panels.play-panel-panels { border-radius:${r}px !important; } .option-box { border-radius:${R(0.7)}px !important; }`;
 if (o.fit) {
 c += ` .popup_window > :first-child { border-top-left-radius:inherit !important; border-top-right-radius:inherit !important; } .popup_window > :last-child { border-bottom-left-radius:inherit !important; border-bottom-right-radius:inherit !important; } .popup_window::before, .popup_window::after { border-radius:inherit !important; } .box_dark > :first-child { border-top-left-radius:inherit !important; border-top-right-radius:inherit !important; } .box_dark > :last-child { border-bottom-left-radius:inherit !important; border-bottom-right-radius:inherit !important; } #chickenNugget { border-radius:${r}px !important; overflow:hidden !important; } #chickenNugget > header, #chickenNugget > footer, #chickenNugget > section { max-width:100%; }`;
+// hijos de cualquier caja redondeada: heredan las esquinas del padre (cabeceras, paneles, casillas)
+const inhT = 'border-top-left-radius:inherit !important;border-top-right-radius:inherit !important;';
+const inhB = 'border-bottom-left-radius:inherit !important;border-bottom-right-radius:inherit !important;';
+const skip = ':not(.popup_close,.ss_button,svg,canvas,img)';
+c += ` [class*="roundme_"] > :is(header,section,.media-tab-container,[class*="bg_blue"]):first-child${skip} { ${inhT} } [class*="roundme_"] > :is(footer,section,[class*="bg_blue"]):last-child${skip} { ${inhB} } .grid-item > canvas.equip_icon { border-radius:inherit !important; } .grid-item > .item-name { ${inhB} }`;
 // panel de desafíos/noticias: mismo radio por fuera y por dentro (descontando el borde)
 const mo = R(0.9),mi = Math.max(0,mo - 3);
 c += ` html body .media-tabs-wrapper.media-tabs-wrapper { border-radius:${mo}px !important; background-clip:padding-box !important; } html body .media-tabs-wrapper .media-tab-container.media-tab-container { border-radius:${mi}px ${mi}px 0 0 !important; } html body .media-tabs-wrapper .media-tabs-content { border-radius:0 0 ${mi}px ${mi}px !important; overflow:hidden !important; } html body .media-tabs-wrapper .media-tab-container > h4 { box-shadow:none !important; }`;
 // el contenedor recorta las esquinas: las piezas internas no deben redondearse por su cuenta
 c += ` html body #chickenNugget > header { border-radius:${r}px ${r}px 0 0 !important; } html body #chickenNugget > section { border-radius:0 !important; } html body #chickenNugget > footer { border-radius:0 0 ${r}px ${r}px !important; } html body #chicknWinner > :first-child, html body #chicknWinner > :last-child { border-radius:0 !important; }`;
 }
-if (o.clip) {c += ` .popup_window { background-clip:padding-box !important; } .popup_window:not(:has(.option-box,.ss-dropdown-select,.media-tab-container,.player-challenges-container)) { overflow:hidden !important; }`;}
+if (o.clip) {c += ` .popup_window { background-clip:padding-box !important; } .popup_window:not(:has(.option-box,.ss-dropdown-select,.media-tab-container,.player-challenges-container)) { overflow:hidden !important; } [class*="roundme_"]:not(.popup_window):has(> section, > header, > footer, > .media-tab-container, > [class*="bg_blue"]):not(:has(.option-box,.ss-dropdown-select,.tool-tip,.tool-tip-text)) { overflow:hidden !important; background-clip:padding-box !important; } .grid-item:not(:has(.tool-tip)) { overflow:hidden !important; }`;}
 if (o.clipAll) {c += ` [class*="roundme_"]:not(:has(.option-box,.ss-dropdown-select,.tool-tip-text)) { overflow:hidden !important; }`;}}
 if (o.shadows) {
-c += ` .common-box-shadow { box-shadow:0 4px 14px rgba(0,0,0,.28) !important; } .popup_window { box-shadow:0 12px 40px rgba(0,0,0,.45) !important; } .box_dark { box-shadow:0 4px 18px rgba(0,0,0,.28) !important; } .grid-item { box-shadow:0 2px 8px rgba(0,0,0,.25) !important; } .popup_window .box_dark, #chickenNugget { box-shadow:none !important; }`;
+c += ` .common-box-shadow:not(h1,h2,h3,h4,h5,h6,p,span,i,b,strong,label,a,img,svg,.grid-item) { box-shadow:0 4px 14px rgba(0,0,0,.28) !important; } .popup_window { box-shadow:0 12px 40px rgba(0,0,0,.45) !important; } .box_dark { box-shadow:0 4px 18px rgba(0,0,0,.28) !important; } .popup_window .box_dark, #chickenNugget { box-shadow:none !important; }`;
 }
 if (o.buttons) {
-c += ` .ss_button { transition:filter .15s ease, box-shadow .15s ease, background-color .15s ease; } .ss_button:hover { filter:brightness(1.1); } .ss_button:active { filter:brightness(.95); } [class*="bevel_"] { box-shadow:0 3px 8px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2) !important; }`;
+c += ` .ss_button { transition:filter .15s ease, box-shadow .15s ease, background-color .15s ease; } .ss_button:hover { filter:brightness(1.1); } .ss_button:active { filter:brightness(.95); }`;
 }
 if (o.motion) {
-c += ` .grid-item, .popup_close { transition:filter .15s ease, box-shadow .15s ease, opacity .15s ease; } .grid-item:hover, .popup_close:hover { filter:brightness(1.12); } .popup_window { animation:smm-fade .2s ease-out; } @keyframes smm-fade { from { opacity:0; } to { opacity:1; } }`;
+c += ` .grid-item, .popup_close { transition:filter .15s ease, opacity .15s ease; } .grid-item:hover, .popup_close:hover { filter:brightness(1.12); } .popup_window { animation:smm-fade .2s ease-out; } @keyframes smm-fade { from { opacity:0; } to { opacity:1; } }`;
 }
 if (o.scrollbars) {
 c += ` *::-webkit-scrollbar { width:8px; height:8px; } *::-webkit-scrollbar-track { background:transparent; } *::-webkit-scrollbar-thumb { background:rgba(255,255,255,.28); border-radius:8px; } *::-webkit-scrollbar-thumb:hover { background:rgba(255,255,255,.45); }`;
